@@ -5,9 +5,9 @@ An end-to-end data engineering project: ListenBrainz API → Databricks (bronze 
 | Phase | Status |
 |---|---|
 | 1. Extraction (local Python) | ✅ Done |
-| 2. Bronze (Auto Loader) | ⏳ Next |
-| 3. Silver (clean + MERGE) | — |
-| 4. Gold (star schema) | — |
+| 2. Bronze (Auto Loader) | ✅ Done |
+| 3. Silver (clean + MERGE) | ⏳ Built, first Databricks run pending |
+| 4. Gold (star schema) | ⏳ Built, first Databricks run pending |
 | 5. Orchestration + data quality | — |
 | 6. CI/CD (GitHub Actions + Asset Bundles) | — |
 | 7. Consumption (Databricks dashboard / FastAPI) | — |
@@ -122,7 +122,8 @@ python -m extractor run --upload                 # extract + upload to Databrick
 ### Tests
 
 ```bash
-pytest -q        # 60 tests, all HTTP mocked with `responses`; no network needed
+pytest -q        # 85 tests; HTTP mocked with `responses`, no network needed
+                 # (the 25 Spark tests need `pip install -e ".[dev,spark]"` and Java; skipped otherwise)
 ruff check .
 ```
 
@@ -150,3 +151,120 @@ extractor/
   __main__.py  CLI
 tests/unit/    pytest suite
 ```
+
+---
+
+## Phase 2: Bronze
+
+`src/bronze/ingest_bronze.py` is a Databricks notebook (source format). It turns the uploaded files into one bronze Delta table per entity: `<catalog>.bronze.<entity>`.
+
+### Unity Catalog layout
+
+```
+music                      catalog
+├── raw
+│   ├── landing            volume: files uploaded by the extractor
+│   └── checkpoints        volume: Auto Loader progress (created by the notebook)
+├── bronze                 one table per entity
+├── silver
+└── gold
+```
+
+### How it works
+
+- **Auto Loader** (`cloudFiles`) reads each entity folder in the landing volume. Its checkpoint records which files are done, so every file is ingested exactly once, however often the notebook runs.
+- **`trigger(availableNow=True)`** processes everything new, then stops, so it runs as an ordinary batch job (it suits serverless compute).
+- **One row per landed file** (`wholetext`), with these columns:
+
+  | Column | Meaning |
+  |---|---|
+  | `run_id`, `entity`, `page`, `extracted_at` | From the extractor's envelope |
+  | `payload` | The raw API response, as a JSON string |
+  | `source_file`, `source_modified_at` | Which file in the volume it came from |
+  | `ingest_date` | Parsed from the `ingest_date=` folder |
+  | `bronze_loaded_at` | When bronze loaded it |
+
+- **No schema inference in bronze.** Payload shapes differ per entity and include keys Delta can't use as column names (e.g. `"free streaming"` in artist metadata). Bronze stores the payload as-is, and silver parses each entity with an explicit schema. Stats payloads are the full API response, so their rows are at `$.payload.<list_key>`.
+- **Entities are discovered from the landing folders.** A new extractor entity needs no change here.
+- **Data-quality gate:** the run fails if any bronze row lacks envelope metadata or a payload, so malformed files never reach silver.
+
+### Run it
+
+1. Upload new files: `python -m extractor run --upload` (or `python -m extractor upload`).
+2. In Databricks, open the notebook from this repo via a **Git folder** (Workspace → Create → Git folder → this repo's URL).
+3. Attach to **serverless** compute and **Run all**. The `catalog` widget defaults to `music`.
+
+The `to_bronze` transform was checked locally against real extractor output with PySpark. Auto Loader itself only runs in Databricks.
+
+---
+
+## Phase 3: Silver
+
+`src/silver/build_silver.py` (a notebook) loads silver; the parsing lives in `src/silver/silver_transforms.py`, a plain module unit-tested with local PySpark (`tests/spark/`).
+
+### Tables (`<catalog>.silver`)
+
+| Table | Grain (one row = …) | Natural key | From bronze |
+|---|---|---|---|
+| `chart_entries` | an item in a ranked chart snapshot | chart, range, snapshot, rank | `top_artists`, `top_recordings`, `top_release_groups`, `top_releases` |
+| `daily_listens` | one day | listen_date | `listening_activity` |
+| `era_listens` | a release year in one stats period | range, period, release_year | `era_activity` |
+| `artist_weekday_listens` | an artist in one time unit, per period | range, period, artist_key, time_unit | `artist_evolution_activity` |
+| `artist_country_listens` | an artist country, per period | range, period, country | `artist_map` |
+| `artists` | an artist (latest attributes) | artist_mbid | `artists` |
+| `artist_tags` | an artist and one tag | artist_mbid, tag | `artists` |
+
+### How it loads
+
+1. **Incremental:** reads only bronze rows newer than the latest `_bronze_loaded_at` the silver table already holds, per source entity.
+2. **Explicit schemas** for every payload, with no inference.
+3. **De-duplicates** within the batch (one row per key, newest snapshot first), then **MERGEs** on the natural key. Existing rows are only updated by a *newer* snapshot, so an older one landing late can't overwrite fresh data.
+4. **Checks:** null or duplicate keys fail the run.
+
+### Data-quality handling
+
+| Issue (seen in live data) | Handling |
+|---|---|
+| `era_activity` has future release years (2027, 2029) | Kept, flagged `is_future_year`, and counted in the run report |
+| Same artist MBID under different spellings ("Jin" / "JIN") | Summed per MBID; the spelling with the most listens becomes the name; `name_variants` records how many were merged |
+| Entries without an MBID | Charts keep them (`item_mbid` null); weekday listens fall back to `name:<artist name>` as the key |
+| A day still in progress when stats were calculated | `is_provisional`; a later snapshot replaces it via MERGE |
+| Tag variants ("K-Pop", "k-pop ") | Normalised to one tag, votes added |
+
+---
+
+## Phase 4: Gold
+
+`src/gold/build_gold.py` (a notebook) builds the star schema; every model's SQL lives in `src/gold/gold_models.py` and is tested end to end on local Spark (`tests/spark/test_gold_models.py`).
+
+### Star schema (`<catalog>.gold`)
+
+```
+                     dim_date
+                        │
+ dim_genre ── bridge_artist_genre ── dim_artist
+                        │                │
+              fact_chart_entry ──────────┤
+              fact_artist_weekday_listens┘
+              fact_daily_listens, fact_era_listens, fact_artist_country_listens (→ dim_date)
+```
+
+| Table | Grain | Notes |
+|---|---|---|
+| `dim_date` | one calendar day | Full years covering all data; ISO weekday, weekend flag |
+| `dim_artist` | one artist | Enriched attributes and primary genre; also artists known only by name; an `Unknown artist` member (key −1) |
+| `dim_genre` | one MusicBrainz genre | Only tags MusicBrainz recognises as genres |
+| `bridge_artist_genre` | artist × genre | Many-to-many; `weight` sums to 1 per artist, so genre totals don't double-count |
+| `fact_chart_entry` | item × chart snapshot | `rank`, `listen_count`, `previous_rank`, `rank_change`, `is_new_entry` (vs the previous period's final snapshot) |
+| `fact_daily_listens` | day | `listen_count`, 7-day rolling average, `is_provisional` |
+| `fact_era_listens` | release year × period | `share_of_period` excludes future years |
+| `fact_artist_weekday_listens` | artist × weekday × period | Spelling variants already merged in silver |
+| `fact_artist_country_listens` | artist country × period | `share_of_period` |
+
+**Marts** (views): `mart_latest_top_artists`, `mart_genre_share`, `mart_weekday_pattern`, `mart_decade_listens`.
+
+### Design decisions
+
+- **Surrogate keys are deterministic hashes** (`xxhash64`) of natural keys. They're stable across full rebuilds, and facts compute them without a lookup join. Artists without an MBID are keyed by normalised name.
+- **Full rebuild** with `CREATE OR REPLACE`. Gold is small, and a full rebuild is always consistent with silver. Delta time travel keeps previous builds.
+- **Integrity checks fail the run:** dimension keys must be unique, and every fact and bridge key must match a dimension row.
