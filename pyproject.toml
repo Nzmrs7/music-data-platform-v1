@@ -30,7 +30,7 @@ include = ["extractor*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src/silver"]
+pythonpath = ["src/silver", "src/gold"]
 
 [tool.ruff]
 line-length = 100
