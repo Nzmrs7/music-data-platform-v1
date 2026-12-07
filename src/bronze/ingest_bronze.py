@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # Bronze: raw ListenBrainz files → Delta tables
 # MAGIC
@@ -67,6 +71,8 @@ def to_bronze(raw: DataFrame) -> DataFrame:
 
 def ingest(entity: str) -> int:
     """Load any new files for one entity; returns the number of files ingested."""
+    table = f"{catalog}.bronze.{entity}"
+    before = spark.table(table).count() if spark.catalog.tableExists(table) else 0
     raw = (
         spark.readStream.format("cloudFiles")
         .option("cloudFiles.format", "text")
@@ -77,10 +83,10 @@ def ingest(entity: str) -> int:
         to_bronze(raw)
         .writeStream.option("checkpointLocation", f"{CHECKPOINTS}/{entity}")
         .trigger(availableNow=True)
-        .toTable(f"{catalog}.bronze.{entity}")
+        .toTable(table)
     )
     query.awaitTermination()
-    return sum(p["numInputRows"] for p in query.recentProgress)
+    return spark.table(table).count() - before
 
 
 # COMMAND ----------
