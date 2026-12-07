@@ -26,6 +26,8 @@ def gold(tmp_path_factory):
         .config("spark.ui.enabled", "false")
         .config("spark.sql.session.timeZone", "UTC")
         .config("spark.sql.warehouse.dir", str(tmp_path_factory.mktemp("warehouse")))
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.ansi.enabled", "true")  # Databricks default
         .getOrCreate()
     )
     spark.sparkContext.setLogLevel("ERROR")

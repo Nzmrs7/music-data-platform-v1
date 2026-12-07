@@ -98,7 +98,7 @@ def models(catalog: str) -> list[Model]:
                 SELECT {artist_key("artist_mbid", "artist_name")} AS artist_key,
                        artist_mbid, artist_name
                 FROM (
-                    SELECT element_at(artist_mbids, 1) AS artist_mbid, artist_name
+                    SELECT try_element_at(artist_mbids, 1) AS artist_mbid, artist_name
                     FROM {s}.chart_entries
                     UNION ALL
                     SELECT artist_mbid, artist_name FROM {s}.artist_weekday_listens
@@ -192,7 +192,7 @@ def models(catalog: str) -> list[Model]:
                 snapshot_updated_at,
                 {date_key("period_start")} AS period_start_date_key,
                 {date_key("period_end")} AS period_end_date_key,
-                {artist_key("element_at(artist_mbids, 1)", "artist_name")} AS artist_key,
+                {artist_key("try_element_at(artist_mbids, 1)", "artist_name")} AS artist_key,
                 item_mbid,
                 item_name,
                 rank,
