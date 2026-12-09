@@ -10,7 +10,7 @@ An end-to-end data engineering project: ListenBrainz API → Databricks (bronze 
 | 4. Gold (star schema) | ✅ Done |
 | 5. Orchestration + data quality | ✅ Done |
 | 6. CI/CD (GitHub Actions + Asset Bundles) | ✅ Done |
-| 7. Consumption (Databricks dashboard / FastAPI) | — |
+| 7. Consumption (Databricks dashboard / FastAPI) | ⏳ Dashboard built |
 
 ---
 
@@ -306,3 +306,21 @@ The daily pipeline (Phase 5) only *runs* the job, it never deploys, so only code
 ### Authentication
 
 CI authenticates to Databricks with a personal access token stored as a GitHub secret, scoped to `files`, `jobs` and `workspace`, with a 90-day expiry.
+
+---
+
+## Phase 7: Consumption
+
+### Dashboard
+
+`dashboards/music_listening.lvdash.json` is a Databricks AI/BI dashboard over the gold layer, kept in the repo as code:
+
+- **KPIs:** listens in the last 7 days, artists in this week's chart, genres tracked
+- **Top artists this week** with country, genre and movement vs last week (▲ ▼ NEW)
+- **Genre share** of this week's top artists (listens split across each artist's genres by the bridge table's weights)
+- **Daily listens** with the 7-day rolling average
+- **Listens by day of week**, **by release decade**, and **by artist country**
+
+Every dataset query is tested in CI (`tests/spark/test_dashboard.py`): it runs against gold tables built from test data, and every chart is checked to use only columns its query returns.
+
+To install: in Databricks, **Dashboards → Create (arrow) → Import dashboard from file**, choose the file, pick the SQL warehouse, then **Publish**.
