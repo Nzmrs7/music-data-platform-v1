@@ -1,5 +1,5 @@
 # Databricks Asset Bundle: the Databricks job, defined as code.
-# Deploy:  databricks bundle deploy          (GitHub Actions does this on every scheduled run)
+# Deploy:  databricks bundle deploy          (ci.yml does this after every green push to main)
 # Run:     databricks bundle run music_pipeline
 
 bundle:
@@ -52,4 +52,3 @@ resources:
 targets:
   prod:
     default: true
-    
