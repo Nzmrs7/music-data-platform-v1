@@ -8,8 +8,8 @@ An end-to-end data engineering project: ListenBrainz API → Databricks (bronze 
 | 2. Bronze (Auto Loader) | ✅ Done |
 | 3. Silver (clean + MERGE) | ✅ Done |
 | 4. Gold (star schema) | ✅ Done |
-| 5. Orchestration + data quality | ⏳ Built, first scheduled run pending |
-| 6. CI/CD (GitHub Actions + Asset Bundles) | — |
+| 5. Orchestration + data quality | ✅ Done |
+| 6. CI/CD (GitHub Actions + Asset Bundles) | ✅ Done |
 | 7. Consumption (Databricks dashboard / FastAPI) | — |
 
 ---
@@ -278,11 +278,31 @@ A daily GitHub Actions workflow (`.github/workflows/pipeline.yml`) runs the whol
 ```
 GitHub Actions (17:23 UTC daily, or "Run workflow")
  ├─ extract:   state pull → extract from ListenBrainz → upload to volume → state push
- └─ transform: bundle deploy → run Databricks job: bronze → silver → gold
+ └─ transform: run Databricks job: bronze → silver → gold
 ```
 
-- **The Databricks job is code** (`databricks.yml`, a Databricks Asset Bundle): three serverless notebook tasks with dependencies, one retry each, failure emails, and at most one run at a time. Each run redeploys it, so the job always matches the repo.
+- **The Databricks job is code** (`databricks.yml`, a Databricks Asset Bundle): three serverless notebook tasks with dependencies, one retry each, failure emails, and at most one run at a time. CI deploys it after every green push to `main` (Phase 6).
 - **State lives in a volume** (`/Volumes/music/raw/state/watermarks.json`), because GitHub runners are thrown away after each run. State is pushed only after a successful upload: a failed run leaves the watermarks where they were, so the next run fetches the same data again (at-least-once; silver dedupes).
 - **No overlapping runs:** a `concurrency` group in GitHub and `max_concurrent_runs: 1` in Databricks.
 - **Secrets** (`DATABRICKS_HOST`, `DATABRICKS_TOKEN`, `LISTENBRAINZ_CONTACT`, optional `LISTENBRAINZ_TOKEN`) are GitHub repository secrets, never in the repo.
 - **Monitoring:** a failed step fails the workflow (GitHub emails you); a failed task fails the job (Databricks emails you); the data checks in each notebook fail the run on bad data.
+
+---
+
+## Phase 6: CI/CD
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+| Check | What it catches |
+|---|---|
+| `lint` | Style problems and common bugs (`ruff check`, `ruff format --check`) |
+| `test` | All tests, **including the Spark tests** for silver and gold (the runner installs Java and PySpark) |
+| `validate` | Mistakes in `databricks.yml` (`databricks bundle validate`), before anything is deployed |
+| `secret-scan` | Tokens or keys committed by accident, across the whole git history (gitleaks) |
+| `deploy` | Only on `main`, only if all four checks pass: `databricks bundle deploy` |
+
+The daily pipeline (Phase 5) only *runs* the job, it never deploys, so only code that passed CI reaches Databricks. `main` is protected: changes arrive through pull requests that must pass CI.
+
+### Authentication
+
+CI authenticates to Databricks with a personal access token stored as a GitHub secret, scoped to `files`, `jobs` and `workspace`, with a 90-day expiry.

@@ -107,4 +107,3 @@ def test_state_push_overwrites_remote(tmp_path):
     files = StateFiles()
     push_state(local, "/Volumes/c/s/state/w.json", FakeWorkspace(files))
     assert files.uploaded == [("/Volumes/c/s/state/w.json", b'{"k": 2}', True)]
-    
