@@ -1,0 +1,890 @@
+{
+  "datasets": [
+    {
+      "name": "kpis",
+      "displayName": "KPIs",
+      "queryLines": [
+        "SELECT\n",
+        "  (SELECT sum(listen_count) FROM music.gold.fact_daily_listens\n",
+        "   WHERE listen_date > (SELECT date_sub(max(listen_date), 7) FROM music.gold.fact_daily_listens))\n",
+        "    AS listens_last_7_days,\n",
+        "  (SELECT count(*) FROM music.gold.mart_latest_top_artists WHERE stats_range = 'week') AS artists_in_chart,\n",
+        "  (SELECT count(*) FROM music.gold.dim_genre) AS genres_tracked"
+      ]
+    },
+    {
+      "name": "top_artists",
+      "displayName": "Top artists this week",
+      "queryLines": [
+        "SELECT\n",
+        "  rank,\n",
+        "  artist_name,\n",
+        "  coalesce(area, '-') AS country,\n",
+        "  coalesce(primary_genre, '-') AS genre,\n",
+        "  listen_count,\n",
+        "  CASE\n",
+        "    WHEN is_new_entry THEN 'NEW'\n",
+        "    WHEN rank_change > 0 THEN concat('▲ ', rank_change)\n",
+        "    WHEN rank_change < 0 THEN concat('▼ ', abs(rank_change))\n",
+        "    ELSE '='\n",
+        "  END AS movement\n",
+        "FROM music.gold.mart_latest_top_artists\n",
+        "WHERE stats_range = 'week'\n",
+        "ORDER BY rank\n",
+        "LIMIT 25"
+      ]
+    },
+    {
+      "name": "genre_share",
+      "displayName": "Genre share",
+      "queryLines": [
+        "WITH ranked AS (\n",
+        "  SELECT genre_name, weighted_listens,\n",
+        "         row_number() OVER (ORDER BY weighted_listens DESC) AS rn\n",
+        "  FROM music.gold.mart_genre_share\n",
+        "  WHERE stats_range = 'week' AND period_start_date_key = (SELECT max(period_start_date_key) FROM music.gold.mart_genre_share WHERE stats_range = 'week')\n",
+        ")\n",
+        "SELECT CASE WHEN rn <= 9 THEN genre_name ELSE 'other' END AS genre,\n",
+        "       sum(weighted_listens) AS listens\n",
+        "FROM ranked\n",
+        "GROUP BY 1"
+      ]
+    },
+    {
+      "name": "daily",
+      "displayName": "Daily listens",
+      "queryLines": [
+        "SELECT listen_date, 'Daily listens' AS series, listen_count AS listens\n",
+        "FROM music.gold.fact_daily_listens WHERE NOT is_provisional\n",
+        "UNION ALL\n",
+        "SELECT listen_date, '7-day average', listen_count_7d_avg\n",
+        "FROM music.gold.fact_daily_listens WHERE NOT is_provisional"
+      ]
+    },
+    {
+      "name": "weekday",
+      "displayName": "Weekday pattern",
+      "queryLines": [
+        "SELECT concat(day_of_week, ' ', substr(day_name, 1, 3)) AS day,\n",
+        "       avg_daily_listens\n",
+        "FROM music.gold.mart_weekday_pattern"
+      ]
+    },
+    {
+      "name": "decades",
+      "displayName": "Listening by release decade",
+      "queryLines": [
+        "SELECT\n",
+        "  CASE WHEN release_decade < 1950 THEN '1940s & earlier'\n",
+        "       ELSE concat(release_decade, 's') END AS decade,\n",
+        "  sum(listen_count) AS listens\n",
+        "FROM music.gold.mart_decade_listens\n",
+        "WHERE stats_range = 'week' AND period_start_date_key = (SELECT max(period_start_date_key) FROM music.gold.mart_decade_listens WHERE stats_range = 'week')\n",
+        "GROUP BY 1"
+      ]
+    },
+    {
+      "name": "countries",
+      "displayName": "Listens by artist country",
+      "queryLines": [
+        "SELECT\n",
+        "  country,\n",
+        "  artist_count,\n",
+        "  listen_count,\n",
+        "  round(share_of_period * 100, 1) AS share_pct\n",
+        "FROM music.gold.fact_artist_country_listens\n",
+        "WHERE stats_range = 'week' AND period_start_date_key = (SELECT max(period_start_date_key) FROM music.gold.fact_artist_country_listens WHERE stats_range = 'week')\n",
+        "ORDER BY listen_count DESC\n",
+        "LIMIT 15"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "Overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "textbox_spec": "# Music listening: ListenBrainz sitewide\nWhat everyone on ListenBrainz is listening to. Rebuilt daily from the gold layer (`music.gold`)."
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_listens",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(listens_last_7_days)",
+                      "expression": "SUM(`listens_last_7_days`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(listens_last_7_days)",
+                  "displayName": "Listens, last 7 days"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Listens, last 7 days"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_artists",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(artists_in_chart)",
+                      "expression": "SUM(`artists_in_chart`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(artists_in_chart)",
+                  "displayName": "Artists in this week's chart"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Artists in this week's chart"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_genres",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(genres_tracked)",
+                      "expression": "SUM(`genres_tracked`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(genres_tracked)",
+                  "displayName": "Genres tracked"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Genres tracked"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "top_artists",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_artists",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "rank",
+                      "expression": "`rank`"
+                    },
+                    {
+                      "name": "artist_name",
+                      "expression": "`artist_name`"
+                    },
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "genre",
+                      "expression": "`genre`"
+                    },
+                    {
+                      "name": "listen_count",
+                      "expression": "`listen_count`"
+                    },
+                    {
+                      "name": "movement",
+                      "expression": "`movement`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "rank",
+                    "title": "#",
+                    "displayName": "#",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100000,
+                    "alignContent": "right",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "artist_name",
+                    "title": "Artist",
+                    "displayName": "Artist",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "alignContent": "left",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  },
+                  {
+                    "fieldName": "country",
+                    "title": "Country",
+                    "displayName": "Country",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "alignContent": "left",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  },
+                  {
+                    "fieldName": "genre",
+                    "title": "Genre",
+                    "displayName": "Genre",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100003,
+                    "alignContent": "left",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  },
+                  {
+                    "fieldName": "listen_count",
+                    "title": "Listens",
+                    "displayName": "Listens",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100004,
+                    "alignContent": "right",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "movement",
+                    "title": "vs last week",
+                    "displayName": "vs last week",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100005,
+                    "alignContent": "left",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  }
+                ]
+              },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Top artists this week",
+                "showDescription": true,
+                "description": "Rank movement compares with the previous week's final chart"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 3,
+            "height": 12
+          }
+        },
+        {
+          "widget": {
+            "name": "genre_share",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "genre_share",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(listens)",
+                      "expression": "SUM(`listens`)"
+                    },
+                    {
+                      "name": "genre",
+                      "expression": "`genre`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "pie",
+              "encodings": {
+                "angle": {
+                  "fieldName": "sum(listens)",
+                  "displayName": "Listens",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "genre",
+                  "displayName": "Genre",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Genre share of this week's top artists",
+                "showDescription": true,
+                "description": "Each artist's listens split across their genres by tag votes"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 4,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "daily",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "daily",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "listen_date",
+                      "expression": "`listen_date`"
+                    },
+                    {
+                      "name": "listens",
+                      "expression": "`listens`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "listen_date",
+                  "displayName": "Date",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "listens",
+                  "displayName": "Listens",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "series",
+                  "displayName": "Series",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Daily listens",
+                "showDescription": true,
+                "description": "Excludes today (still being counted)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 10,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "weekday",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "weekday",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "avg_daily_listens",
+                      "expression": "`avg_daily_listens`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "day",
+                  "displayName": "Day",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "axis": {
+                    "title": "Day"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg_daily_listens",
+                  "displayName": "Average listens",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Average listens"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Listens by day of week",
+                "showDescription": true,
+                "description": "Average over all complete days"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 16,
+            "width": 2,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "decades",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "decades",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "decade",
+                      "expression": "`decade`"
+                    },
+                    {
+                      "name": "listens",
+                      "expression": "`listens`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "decade",
+                  "displayName": "Release decade",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "axis": {
+                    "title": "Release decade"
+                  }
+                },
+                "y": {
+                  "fieldName": "listens",
+                  "displayName": "Listens",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Listens"
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "This week's listens by release decade"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 16,
+            "width": 2,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "countries",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "countries",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "artist_count",
+                      "expression": "`artist_count`"
+                    },
+                    {
+                      "name": "listen_count",
+                      "expression": "`listen_count`"
+                    },
+                    {
+                      "name": "share_pct",
+                      "expression": "`share_pct`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "country",
+                    "title": "Country",
+                    "displayName": "Country",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "alignContent": "left",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  },
+                  {
+                    "fieldName": "artist_count",
+                    "title": "Artists",
+                    "displayName": "Artists",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100001,
+                    "alignContent": "right",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "listen_count",
+                    "title": "Listens",
+                    "displayName": "Listens",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100002,
+                    "alignContent": "right",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "share_pct",
+                    "title": "Share %",
+                    "displayName": "Share %",
+                    "type": "float",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100003,
+                    "alignContent": "right",
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0.0"
+                  }
+                ]
+              },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Top artist countries this week"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 16,
+            "width": 2,
+            "height": 6
+          }
+        }
+      ]
+    }
+  ]
+}
