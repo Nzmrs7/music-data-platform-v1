@@ -6,9 +6,9 @@ An end-to-end data engineering project: ListenBrainz API → Databricks (bronze 
 |---|---|
 | 1. Extraction (local Python) | ✅ Done |
 | 2. Bronze (Auto Loader) | ✅ Done |
-| 3. Silver (clean + MERGE) | ⏳ Built, first Databricks run pending |
-| 4. Gold (star schema) | ⏳ Built, first Databricks run pending |
-| 5. Orchestration + data quality | — |
+| 3. Silver (clean + MERGE) | ✅ Done |
+| 4. Gold (star schema) | ✅ Done |
+| 5. Orchestration + data quality | ⏳ Built, first scheduled run pending |
 | 6. CI/CD (GitHub Actions + Asset Bundles) | — |
 | 7. Consumption (Databricks dashboard / FastAPI) | — |
 
@@ -268,3 +268,21 @@ The `to_bronze` transform was checked locally against real extractor output with
 - **Surrogate keys are deterministic hashes** (`xxhash64`) of natural keys. They're stable across full rebuilds, and facts compute them without a lookup join. Artists without an MBID are keyed by normalised name.
 - **Full rebuild** with `CREATE OR REPLACE`. Gold is small, and a full rebuild is always consistent with silver. Delta time travel keeps previous builds.
 - **Integrity checks fail the run:** dimension keys must be unique, and every fact and bridge key must match a dimension row.
+
+---
+
+## Phase 5: Orchestration
+
+A daily GitHub Actions workflow (`.github/workflows/pipeline.yml`) runs the whole pipeline with no laptop involved:
+
+```
+GitHub Actions (17:23 UTC daily, or "Run workflow")
+ ├─ extract:   state pull → extract from ListenBrainz → upload to volume → state push
+ └─ transform: bundle deploy → run Databricks job: bronze → silver → gold
+```
+
+- **The Databricks job is code** (`databricks.yml`, a Databricks Asset Bundle): three serverless notebook tasks with dependencies, one retry each, failure emails, and at most one run at a time. Each run redeploys it, so the job always matches the repo.
+- **State lives in a volume** (`/Volumes/music/raw/state/watermarks.json`), because GitHub runners are thrown away after each run. State is pushed only after a successful upload: a failed run leaves the watermarks where they were, so the next run fetches the same data again (at-least-once; silver dedupes).
+- **No overlapping runs:** a `concurrency` group in GitHub and `max_concurrent_runs: 1` in Databricks.
+- **Secrets** (`DATABRICKS_HOST`, `DATABRICKS_TOKEN`, `LISTENBRAINZ_CONTACT`, optional `LISTENBRAINZ_TOKEN`) are GitHub repository secrets, never in the repo.
+- **Monitoring:** a failed step fails the workflow (GitHub emails you); a failed task fails the job (Databricks emails you); the data checks in each notebook fail the run on bad data.

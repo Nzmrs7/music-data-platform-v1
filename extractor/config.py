@@ -34,6 +34,7 @@ class Settings:
     landing_dir: Path
     state_dir: Path
     volume_path: str | None
+    state_volume_path: str | None = None
 
     @property
     def watermarks_path(self) -> Path:
@@ -59,4 +60,5 @@ class Settings:
             landing_dir=Path(os.getenv("LANDING_DIR", "data/landing")),
             state_dir=Path(os.getenv("STATE_DIR", "state")),
             volume_path=os.getenv("DATABRICKS_VOLUME_PATH") or None,
+            state_volume_path=os.getenv("DATABRICKS_STATE_PATH") or None,
         )
