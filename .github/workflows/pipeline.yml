@@ -3,7 +3,7 @@ name: pipeline
 # Daily: extract from ListenBrainz → upload to the Databricks volume → run bronze, silver, gold.
 on:
   schedule:
-    - cron: "23 17 * * *" # 17:23 UTC (01:23 in Malaysia), after ListenBrainz's daily refresh
+    - cron: "5 6 * * *" # 06:05 UTC (14:05 in Malaysia)
   workflow_dispatch: # "Run workflow" button for manual runs
 
 # Never two runs at once: they would race on the watermark file.

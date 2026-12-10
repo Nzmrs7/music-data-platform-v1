@@ -276,7 +276,7 @@ The `to_bronze` transform was checked locally against real extractor output with
 A daily GitHub Actions workflow (`.github/workflows/pipeline.yml`) runs the whole pipeline with no laptop involved:
 
 ```
-GitHub Actions (17:23 UTC daily, or "Run workflow")
+GitHub Actions (14:05 UTC daily, or "Run workflow")
  ├─ extract:   state pull → extract from ListenBrainz → upload to volume → state push
  └─ transform: run Databricks job: bronze → silver → gold
 ```
