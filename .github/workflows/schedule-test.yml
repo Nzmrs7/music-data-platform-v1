@@ -1,0 +1,15 @@
+name: schedule-test
+
+# Temporary: checks that GitHub's scheduler fires for this repo. Delete after.
+on:
+  schedule:
+    - cron: "*/15 * * * *" # every 15 minutes
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Scheduled run fired at $(date -u) (event: ${{ github.event_name }})"
