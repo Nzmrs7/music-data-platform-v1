@@ -12,4 +12,5 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Scheduled run fired at $(date -u) (event: ${{ github.event_name }})"
+      - run: |
+          echo "Scheduled run fired at $(date -u) (event: ${{ github.event_name }})"
